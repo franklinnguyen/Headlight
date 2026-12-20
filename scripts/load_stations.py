@@ -16,12 +16,13 @@ load_dotenv()
 user = os.environ["POSTGRES_USER"]
 password = os.environ["POSTGRES_PASSWORD"]
 db = os.environ["POSTGRES_DB"]
+host = os.environ["POSTGRES_HOST"]
 
 station_ids = []
 
 try:
     with psycopg.connect(
-        host="localhost",
+        host=host,
         port=5432,
         dbname=db,
         user=user,

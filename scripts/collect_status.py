@@ -14,6 +14,7 @@ load_dotenv()
 user = os.environ["POSTGRES_USER"]
 password = os.environ["POSTGRES_PASSWORD"]
 db = os.environ["POSTGRES_DB"]
+host = os.environ["POSTGRES_HOST"]
 
 while True:
     try:
@@ -24,7 +25,7 @@ while True:
         stations = raw_data["data"]["stations"]
 
         with psycopg.connect(
-            host="localhost",
+            host=host,
             port=5432,
             dbname=db,
             user=user,
