@@ -1,4 +1,5 @@
 httpx
 pandas
 psycopg[binary]
+pytest
 python-dotenv
