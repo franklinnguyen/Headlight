@@ -1,3 +1,4 @@
 httpx
+pandas
 psycopg[binary]
 python-dotenv
