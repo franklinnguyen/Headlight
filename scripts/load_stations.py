@@ -33,16 +33,17 @@ try:
             station_ids.append(station["station_id"])
             cursor.execute(
                 """
-                INSERT INTO stations (station_id, name, geom, capacity)
-                VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s)
+                INSERT INTO stations (station_id, name, short_name,geom, capacity)
+                VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326), %s)
                 ON CONFLICT (station_id) DO UPDATE SET
                     name = EXCLUDED.name,
+                    short_name = EXCLUDED.short_name,
                     geom = EXCLUDED.geom,
                     capacity = EXCLUDED.capacity,
                     is_active = TRUE,
                     updated_at = NOW()
                 """,
-                (station["station_id"], station["name"], station["lon"], station["lat"], station["capacity"])
+                (station["station_id"], station["name"], station["short_name"], station["lon"], station["lat"], station["capacity"])
             )
         cursor.execute(
             """

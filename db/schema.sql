@@ -3,6 +3,7 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE TABLE stations (
     station_id  TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
+    short_name  TEXT NOT NULL UNIQUE,
     geom   GEOGRAPHY(POINT, 4326) NOT NULL,
     capacity    INT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
