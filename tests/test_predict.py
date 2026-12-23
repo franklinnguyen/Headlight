@@ -3,33 +3,33 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from headlight.predict import get_slots_between, project_bike_count
+from headlight.predict import get_slots_between, project_availability
 
 BOSTON = ZoneInfo("America/New_York")
 
 
 def test_normal_case():
-    result = project_bike_count(current_bikes=10, capacity=15, net_flows=[-2, -1])
+    result = project_availability(current_count=10, max_count=15, net_flows=[-2, -1])
     assert result == 7
 
 
 def test_runs_empty():
-    result = project_bike_count(current_bikes=3, capacity=15, net_flows=[-5, -4])
+    result = project_availability(current_count=3, max_count=15, net_flows=[-5, -4])
     assert result == 0
 
 
 def test_overfills():
-    result = project_bike_count(current_bikes=14, capacity=15, net_flows=[3, 2])
+    result = project_availability(current_count=14, max_count=15, net_flows=[3, 2])
     assert result == 15
 
 
-def test_no_slots():
-    result = project_bike_count(current_bikes=8, capacity=15, net_flows=[])
+def test_no_flows():
+    result = project_availability(current_count=8, max_count=15, net_flows=[])
     assert result == 8
 
 
 def test_empties_then_refills():
-    result = project_bike_count(current_bikes=3, capacity=15, net_flows=[-5, 4])
+    result = project_availability(current_count=3, max_count=15, net_flows=[-5, 4])
     assert result == 2
 
 

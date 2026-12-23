@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -10,26 +11,27 @@ SATURDAY = 5
 BOSTON_TZ = ZoneInfo("America/New_York")
 
 
-def project_bike_count(
-    current_bikes: int,
-    capacity: int,
+def project_availability(
+    current_count: int,
+    max_count: int,
     net_flows: list[float]
 ) -> float:
     """
-    Projects the number of bikes at a station after a certain time period based on current bikes, capacity, and net flow.
+    Projects a count (bikes or open docks) forward by adding the expected change
+    for each slot, then clamping the result to between 0 and max_count.
 
     Args:
-        current_bikes (int): The current number of bikes at the station.
-        capacity (int): The maximum capacity of the station.
-        net_flows (list[float]): A list of net flows of bikes (positive for incoming, negative for outgoing).
+        current_count (int): The count right now.
+        max_count (int): The most the count can reach (the station's working spots).
+        net_flows (list[float]): The expected change in the count for each slot
+            (positive adds, negative removes).
 
     Returns:
-        float: The projected number of bikes at the station after applying the net flow, constrained by capacity.
+        float: The projected count, between 0 and max_count.
     """
-    projected_bikes = current_bikes + sum(net_flows)
-    # Ensure the projected number of bikes does not exceed capacity or drop below zero
-    projected_bikes = max(0.0, min(projected_bikes, float(capacity)))
-    return float(projected_bikes)
+    projected = current_count + sum(net_flows)
+    # Clamp once, after summing, so the count stays between 0 and max_count
+    return max(0.0, min(projected, float(max_count)))
 
 
 def get_slots_between(start_time: datetime, end_time: datetime) -> list[tuple[str, int, float]]:
@@ -63,20 +65,22 @@ def get_slots_between(start_time: datetime, end_time: datetime) -> list[tuple[st
     return slots
 
 
-def predict_bike_availability(conn: psycopg.Connection, station_id: str, target_time: datetime) -> float | None:
+class _PredictionInputs(NamedTuple):
+    bikes: int
+    docks: int
+    bike_flows: list[float]
+
+
+def _load_prediction_inputs(
+    conn: psycopg.Connection, station_id: str, target_time: datetime
+) -> _PredictionInputs | None:
     """
-    Predicts how many bikes a station will have at target_time, starting from its
-    latest snapshot and applying the historical net flow of each slot in between.
+    Loads what both predictions need: the latest snapshot's bike and dock counts,
+    and the expected change in bikes for each slot between the snapshot and
+    target_time (arrivals minus departures, scaled by the slot's fraction).
 
-    Args:
-        conn (psycopg.Connection): An open database connection.
-        station_id (str): The station's GBFS station_id.
-        target_time (datetime): When to predict for. Must be timezone-aware.
-
-    Returns:
-        float | None: The predicted number of bikes, or None if the station has no
-        snapshot, the latest snapshot is older than MAX_SNAPSHOT_AGE, target_time is
-        before the snapshot, or the station isn't in the stations table.
+    Returns None if the station has no snapshot, the latest snapshot is older than
+    MAX_SNAPSHOT_AGE, or target_time is before the snapshot.
     """
     if target_time.tzinfo is None:
         raise ValueError("target_time must be timezone-aware")
@@ -84,7 +88,7 @@ def predict_bike_availability(conn: psycopg.Connection, station_id: str, target_
     with conn.cursor() as cursor:
         cursor.execute(
             """
-            SELECT num_bikes_available, last_reported
+            SELECT num_bikes_available, num_docks_available, last_reported
             FROM station_snapshots
             WHERE station_id = %s
             ORDER BY last_reported DESC
@@ -96,25 +100,11 @@ def predict_bike_availability(conn: psycopg.Connection, station_id: str, target_
         if not snapshot:
             return None
 
-        num_bikes_available, last_reported = snapshot
+        num_bikes_available, num_docks_available, last_reported = snapshot
         if datetime.now(timezone.utc) - last_reported > MAX_SNAPSHOT_AGE:
             return None
         if target_time < last_reported:
             return None
-
-        cursor.execute(
-            """
-            SELECT capacity
-            FROM stations
-            WHERE station_id = %s
-            """,
-            (station_id,)
-        )
-        station = cursor.fetchone()
-        if not station:
-            return None
-
-        capacity = station[0]
 
         cursor.execute(
             """
@@ -128,8 +118,49 @@ def predict_bike_availability(conn: psycopg.Connection, station_id: str, target_
 
     net_flow_by_slot = {(day_type, timeslot): net_flow for day_type, timeslot, net_flow in profile_rows}
     slots = get_slots_between(last_reported, target_time)
-    net_flows = [
+    bike_flows = [
         net_flow_by_slot.get((day_type, timeslot), 0.0) * fraction
         for day_type, timeslot, fraction in slots
     ]
-    return project_bike_count(num_bikes_available, capacity, net_flows)
+    return _PredictionInputs(num_bikes_available, num_docks_available, bike_flows)
+
+
+def predict_bike_availability(conn: psycopg.Connection, station_id: str, target_time: datetime) -> float | None:
+    """
+    Predicts how many bikes a station will have at target_time, starting from its
+    latest snapshot and applying the historical net flow of each slot in between.
+
+    The ceiling is the number of working spots in the snapshot (bikes + docks), not
+    the listed capacity, because broken bikes and docks take up spots that can't be
+    used.
+
+    Args:
+        conn (psycopg.Connection): An open database connection.
+        station_id (str): The station's GBFS station_id.
+        target_time (datetime): When to predict for. Must be timezone-aware.
+
+    Returns:
+        float | None: The predicted number of bikes, or None if the station has no
+        snapshot, the latest snapshot is older than MAX_SNAPSHOT_AGE, or target_time
+        is before the snapshot.
+    """
+    inputs = _load_prediction_inputs(conn, station_id, target_time)
+    if inputs is None:
+        return None
+    working_spots = inputs.bikes + inputs.docks
+    return project_availability(inputs.bikes, working_spots, inputs.bike_flows)
+
+
+def predict_dock_availability(conn: psycopg.Connection, station_id: str, target_time: datetime) -> float | None:
+    """
+    Predicts how many open docks a station will have at target_time. Docks move
+    opposite to bikes: each departure frees a dock, each arrival fills one.
+
+    Args and the None cases are the same as predict_bike_availability.
+    """
+    inputs = _load_prediction_inputs(conn, station_id, target_time)
+    if inputs is None:
+        return None
+    working_spots = inputs.bikes + inputs.docks
+    dock_flows = [-flow for flow in inputs.bike_flows]
+    return project_availability(inputs.docks, working_spots, dock_flows)
